@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Глаз</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+canvas{touch-action:none;user-select:none;-webkit-user-select:none}
+#cam{position:fixed;left:50%;bottom:6%;transform:translateX(-50%);padding:14px 22px;background:#000;color:#f22;border:1px solid #f22;border-radius:8px;font:bold 15px monospace;white-space:nowrap}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="cam">ВКЛЮЧИТЬ КАМЕРУ</button>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const CH='01#@$%&*+=?!<>/\\{}[]ΣΨΩЖФ';
+let W,H,S,cells=[];
+
+function resize(){
+  W=Math.min(innerWidth,innerHeight*9/16); H=W*16/9;
+  const d=Math.min(devicePixelRatio||1,1.5);
+  cv.width=W*d; cv.height=H*d;
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  g.setTransform(d,0,0,d,0,0);
+  S=W/52; cells=[];
+  for(let y=S/2;y<H;y+=S) for(let x=S/2;x<W;x+=S)
+    cells.push({x,y,c:pick(),p:Math.random()*6.28});
+  makeBg();
+}
+function pick(){return CH[Math.random()*CH.length|0]}
+let atlas=new Map(), bg, T=0, D=1;
+function sheet(key,r,gr,b){
+  const cs=Math.ceil(S*1.6*D), a=document.createElement('canvas');
+  a.width=cs*CH.length; a.height=cs;
+  const x=a.getContext('2d');
+  x.font='bold '+(S*1.15*D)+'px monospace'; x.textAlign='center'; x.textBaseline='middle';
+  x.fillStyle=`rgb(${r},${gr},${b})`;
+  for(let i=0;i<CH.length;i++) x.fillText(CH[i],cs*i+cs/2,cs/2);
+  a.cs=cs; atlas.set(key,a); return a;
+}
+function put(ch,x,y,r,gr=0,b=0){
+  r=Math.min(255,r+16)&~31; gr=Math.min(255,gr+24)&~47; b=Math.min(255,b+24)&~47;
+  const key=r*65536+gr*256+b, a=atlas.get(key)||sheet(key,r,gr,b), cs=a.cs, w=cs/D;
+  g.drawImage(a, CH.indexOf(ch)*cs,0,cs,cs, x-w/2,y-w/2,w,w);
+}
+function makeBg(){
+  atlas.clear(); D=cv.width/W;
+  g.fillStyle='#000'; g.fillRect(0,0,W,H);
+  for(const c of cells) put(c.c,c.x,c.y,32);
+  bg=document.createElement('canvas'); bg.width=cv.width; bg.height=cv.height;
+  bg.getContext('2d').drawImage(cv,0,0);
+}
+addEventListener('resize',resize);
+
+resize();
+const look={x:0,y:0}, aim={x:0,y:0};
+let mode='', modeEnd=0, down=0, lastTap=0, lastMove=0, nextBlink=2000, blinkT=-999;
+
+function setMode(m,ms){mode=m; modeEnd=performance.now()+ms}
+function point(e){
+  const r=cv.getBoundingClientRect();
+  return {x:e.clientX-r.left,y:e.clientY-r.top};
+}
+function follow(p){
+  let dx=(p.x-W/2)/(W/2), dy=(p.y-H/2)/(H/3);
+  const l=Math.hypot(dx,dy); if(l>1){dx/=l;dy/=l}
+  aim.x=dx; aim.y=dy; lastMove=performance.now();
+}
+addEventListener('pointermove',e=>{
+  follow(point(e));
+  if(Math.hypot(e.movementX||0,e.movementY||0)>45) setMode('glitch',500);
+});
+addEventListener('pointerdown',e=>{
+  const p=point(e), now=performance.now();
+  follow(p); down=now;
+  const dist=Math.hypot(p.x-(W/2+look.x*W*.16), p.y-(H/2+look.y*W*.08));
+  if(now-lastTap<300) setMode('slit',2200);          // двойное касание
+  else if(dist<W*.13) setMode('shrink',1100);        // касание зрачка
+  else{
+    const list=['squint','wide','crazy','blink'];
+    const m=list[Math.random()*list.length|0];
+    if(m==='blink') blinkT=now; else setMode(m,1400);
+  }
+  lastTap=now;
+});
+addEventListener('pointerup',()=>down=0);
+addEventListener('pointercancel',()=>down=0);
+
+let open=1, pupil=1, slit=1, last=0;
+function lerp(a,b,k){return a+(b-a)*k}
+
+function draw(t){
+  requestAnimationFrame(draw);
+  if(t-last<33) return; last=t;
+  if(t>modeEnd) mode='';
+  const hold=down && t-down>600;
+
+  if(t-lastMove>3000){aim.x=Math.sin(t/1300)*.5; aim.y=Math.sin(t/2100)*.3}
+  let ax=aim.x, ay=aim.y;
+  if(mode==='crazy'){ax=Math.cos(t/90); ay=Math.sin(t/90)}
+  if(mode==='squint'){ax=Math.sin(t/260); ay=0}
+  look.x=lerp(look.x,ax,.25); look.y=lerp(look.y,ay,.25);
+
+  if(t>nextBlink){blinkT=t; nextBlink=t+2500+Math.random()*4000}
+  let o=1, sl=1, ps=t-seen<1000 ? 1+near*.5 : 1;   // чем ближе лицо, тем шире зрачок
+  if(mode==='squint') o=.38;
+  if(mode==='wide'){o=1.3; ps=.6}
+  if(mode==='shrink') ps=.4;
+  if(mode==='slit'){sl=.25; ps=1.35}
+  if(hold) ps=1.9;
+  open=lerp(open,o,.25); pupil=lerp(pupil,ps,.3); slit=lerp(slit,sl,.3);
+  const bl=(t-blinkT)/220;
+  const lid=open*(bl>=0&&bl<1 ? Math.abs(bl*2-1) : 1);
+
+  g.drawImage(bg,0,0,W,H);
+
+  const cx=W/2, cy=H/2, rx=W*.47, ry=W*.28*lid;
+  const ix=cx+look.x*W*.16, iy=cy+look.y*W*.08;
+  const ir=W*.17, pr=W*.065*pupil;
+  const pulse=.5+.5*Math.sin(t/260);
+
+  for(const c of cells){
+    if(Math.random()<.02) c.c=pick();
+    let x=c.x;
+    if(mode==='glitch' && Math.sin(c.y/9+t/30)>.6) x+=Math.sin(t/20)*S*3;
+    const f=.5+.5*Math.sin(t/180+c.p);
+    const nx=(c.x-cx)/rx;
+    const edge=Math.abs(nx)<1 ? ry*(1-nx*nx) : -1;
+    const dy=Math.abs(c.y-cy);
+    let col;
+    if(edge>=0 && dy<=edge){
+      const dp=Math.hypot((c.x-ix)/slit, c.y-iy);
+      const di=Math.hypot(c.x-ix, c.y-iy);
+      const h1=Math.hypot(c.x-ix+ir*.38, c.y-iy+ir*.38);
+      const h2=Math.hypot(c.x-ix-ir*.34, c.y-iy-ir*.3);
+      if(h1<ir*.2 || h2<ir*.09){put(c.c,x,c.y,255,217,217); continue} // блики
+      if(dp<pr) continue;                                   // зрачок: чёрная пустота
+      const an=Math.atan2(c.y-iy,c.x-ix);
+      if(dp<pr+S*1.3) col=[255,90+80*pulse|0,60];    // свечение у зрачка
+      else if(di<ir){
+        const fib=.5+.5*Math.sin(an*28+Math.sin(di/S+t/300)*2);
+        const ring=di>ir-S*1.6 ? .35 : 1;                    // тёмный ободок
+        col=[(110+145*fib*(.7+.3*f))*ring|0,35*fib*ring|0,25*pulse*fib|0];
+      } else {
+        const vein=Math.sin(an*11+Math.sin(di/(S*2.5))*3)>.93 && di>ir*1.25;
+        const shade=1-.6*Math.min(1,Math.abs(nx));
+        col=vein ? [150+80*pulse|0,0,0]              // прожилки
+                 : [(40+90*f)*shade+15|0,8*f|0,8*f|0];
+      }
+      if(edge-dy<S) col=[255,40*pulse|0,30];        // веки
+    } else if(edge>=0 && dy-edge<S*1.5){
+      col=[170+80*pulse|0,0,0];
+    } else {
+      col=null;
+    }
+    if(col) put(c.c,x,c.y,col[0],col[1],col[2]);
+  }
+  // ресницы
+  for(let i=-9;i<=9;i++){
+    const n=i/10, bx=cx+n*rx, e=ry*(1-n*n);
+    for(let k=2;k<9;k++){
+      const q=k/8, x=bx+n*q*q*W*.09;
+      const al=1-q*.7;
+      put(CH[(i+9+k)%CH.length], x, cy-e-q*W*.1*(1-Math.abs(n)*.4), 255*al);
+      if(k<5) put(CH[(i+k+14)%CH.length], x, cy+e+q*W*.07, 255*al);
+    }
+  }
+  // складка века
+  for(let n=-.85;n<=.85;n+=.045){
+    put(pick(), cx+n*rx, cy-ry*(1-n*n)-W*.15, 190*(.8-Math.abs(n)*.6));
+  }
+}
+requestAnimationFrame(draw);
+
+// ===== камера: контакт с лицом =====
+const btn=document.getElementById('cam'), video=document.createElement('video');
+video.muted=true; video.playsInline=true;
+let seen=-9999, near=0, detector=null, prev=null;
+btn.addEventListener('pointerdown',e=>e.stopPropagation());
+btn.onclick=async()=>{
+  btn.textContent='ЗАГРУЗКА...';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320,height:240},audio:false});
+    video.srcObject=stream; await video.play();
+  }catch(e){
+    btn.textContent='КАМЕРА НЕДОСТУПНА: '+(e.name||'ошибка'); return;
+  }
+  try{                                    // распознавание лица (нужен интернет)
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const v=await import(base+'/vision_bundle.mjs');
+    const files=await v.FilesetResolver.forVisionTasks(base+'/wasm');
+    detector=await v.FaceDetector.createFromOptions(files,{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'},
+      runningMode:'VIDEO'});
+    btn.remove();
+  }catch(e){
+    btn.textContent='БЕЗ ИНТЕРНЕТА: СЛЕЖУ ЗА ДВИЖЕНИЕМ';
+    setTimeout(()=>btn.remove(),3000);
+  }
+  setInterval(track,100);
+};
+// x, y — положение в кадре от 0 до 1
+function gaze(x,y,size){
+  const now=performance.now();
+  if(detector && now-seen>2000) setMode('wide',600);     // заметил лицо
+  seen=now; near=Math.min(1,size*2);
+  if(down) return;                                       // палец важнее
+  aim.x=Math.max(-1,Math.min(1,(.5-x)*2.5));             // зеркально
+  aim.y=Math.max(-1,Math.min(1,(y-.5)*2.5));
+  lastMove=now;
+}
+const small=document.createElement('canvas'); small.width=32; small.height=24;
+const sg=small.getContext('2d',{willReadFrequently:true});
+function track(){
+  if(video.readyState<2 || document.hidden) return;
+  if(detector){
+    const f=detector.detectForVideo(video,performance.now()).detections[0];
+    if(f){
+      const b=f.boundingBox;
+      gaze((b.originX+b.width/2)/video.videoWidth,(b.originY+b.height/2)/video.videoHeight,b.width/video.videoWidth);
+    }
+    return;
+  }
+  sg.drawImage(video,0,0,32,24);
+  const d=sg.getImageData(0,0,32,24).data;
+  let sx=0,sy=0,n=0;
+  if(prev) for(let i=0;i<768;i++) if(Math.abs(d[i*4+1]-prev[i*4+1])>28){sx+=i%32;sy+=i/32|0;n++}
+  prev=d;
+  if(n>8) gaze(sx/n/31,sy/n/23,0);
+}
+</script>
+</body>
+</html>
