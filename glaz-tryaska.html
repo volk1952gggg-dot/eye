@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Глаз</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center}
+canvas{touch-action:none;user-select:none;-webkit-user-select:none}
+#cam{position:fixed;left:50%;bottom:6%;transform:translateX(-50%);padding:14px 22px;background:#000;color:#f22;border:1px solid #f22;border-radius:8px;font:bold 15px monospace;white-space:nowrap}
+#shout{position:fixed;inset:0;display:flex;opacity:0;transition:opacity .5s;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;font:900 15vw/1.15 sans-serif;color:#cf0;text-shadow:6px 3px 0 #f00,-3px -2px 0 #000;text-align:center;white-space:nowrap}
+#shout span{background:rgba(0,0,0,.75);padding:0 8px}
+@media (min-aspect-ratio:9/16){#shout{font-size:8vh}}
+#talk{position:fixed;left:50%;bottom:14%;transform:translateX(-50%);padding:12px 22px;background:#000;color:#f22;border:1px solid #f22;border-radius:8px;font:bold 15px monospace;white-space:nowrap}
+#say{position:fixed;left:6%;right:6%;bottom:24%;text-align:center;font:bold 20px monospace;color:#ff4040;text-shadow:0 0 8px #f00,0 0 3px #000;pointer-events:none;opacity:0;transition:opacity .4s}
+#camoff{position:fixed;top:12px;left:12px;display:none;padding:10px 14px;background:#000;color:#f22;border:1px solid #f22;border-radius:8px;font:bold 12px monospace}
+#play{position:fixed;top:12px;right:12px;padding:10px 14px;background:#000;color:#f22;border:1px solid #f22;border-radius:8px;font:bold 12px monospace}
+#ear,#vox{position:fixed;top:58px;padding:10px 14px;background:#000;color:#f22;border:1px solid #f22;border-radius:8px;font:bold 12px monospace}
+#ear{left:12px}#vox{right:12px}
+#boo{position:fixed;left:0;top:0;width:100%;height:100%;background:#000;display:none;z-index:9}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="camoff">ВЫКЛЮЧИТЬ КАМЕРУ</button>
+<button id="play">ГЛЯДЕЛКИ</button>
+<button id="ear">СЛУХ: ВЫКЛ</button>
+<button id="vox">ГОЛОС: ВКЛ</button>
+<canvas id="boo"></canvas>
+<div id="say"></div>
+<button id="talk">ГОВОРИТЬ</button>
+<div id="shout"><span>ОБРАТИ</span><span>НА МЕНЯ</span><span>ВНИМАНИЕ</span></div>
+<button id="cam">ВКЛЮЧИТЬ КАМЕРУ</button>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const CH='01#@$%&*+=?!<>/\\{}[]ΣΨΩЖФ';
+let W,H,S,cells=[];
+
+function resize(){
+  W=Math.min(innerWidth,innerHeight*9/16); H=W*16/9;
+  const d=Math.min(devicePixelRatio||1,1);
+  cv.width=W*d; cv.height=H*d;
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  g.setTransform(d,0,0,d,0,0);
+  S=W/42; cells=[];
+  for(let y=S/2;y<H;y+=S) for(let x=S/2;x<W;x+=S)
+    cells.push({x,y,c:pick(),p:Math.random()*6.28});
+  makeBg();
+}
+function pick(){return CH[Math.random()*CH.length|0]}
+let atlas=new Map(), bg, T=0, D=1;
+function sheet(key,r,gr,b){
+  const cs=Math.ceil(S*1.6*D), a=document.createElement('canvas');
+  a.width=cs*CH.length; a.height=cs;
+  const x=a.getContext('2d');
+  x.font='bold '+(S*1.15*D)+'px monospace'; x.textAlign='center'; x.textBaseline='middle';
+  x.fillStyle=`rgb(${r},${gr},${b})`;
+  for(let i=0;i<CH.length;i++) x.fillText(CH[i],cs*i+cs/2,cs/2);
+  a.cs=cs; atlas.set(key,a); return a;
+}
+function put(ch,x,y,r,gr=0,b=0){
+  r=Math.min(255,r+16)&~31; gr=Math.min(255,gr+24)&~47; b=Math.min(255,b+24)&~47;
+  const key=r*65536+gr*256+b, a=atlas.get(key)||sheet(key,r,gr,b), cs=a.cs, w=cs/D;
+  g.drawImage(a, CH.indexOf(ch)*cs,0,cs,cs, x-w/2,y-w/2,w,w);
+}
+function makeBg(){
+  atlas.clear(); D=cv.width/W;
+  g.fillStyle='#000'; g.fillRect(0,0,W,H);
+  for(const c of cells) put(c.c,c.x,c.y,32);
+  bg=document.createElement('canvas'); bg.width=cv.width; bg.height=cv.height;
+  bg.getContext('2d').drawImage(cv,0,0);
+}
+addEventListener('resize',resize);
+
+resize();
+const look={x:0,y:0}, aim={x:0,y:0};
+let mode='', modeEnd=0, down=0, lastTap=0, lastMove=0, nextBlink=2000, blinkT=-999;
+
+function setMode(m,ms){mode=m; modeEnd=performance.now()+ms}
+function point(e){
+  const r=cv.getBoundingClientRect();
+  return {x:e.clientX-r.left,y:e.clientY-r.top};
+}
+function follow(p){
+  let dx=(p.x-W/2)/(W/2), dy=(p.y-H/2)/(H/3);
+  const l=Math.hypot(dx,dy); if(l>1){dx/=l;dy/=l}
+  aim.x=dx; aim.y=dy; lastMove=performance.now();
+}
+addEventListener('pointermove',e=>{
+  follow(point(e));
+  if(Math.hypot(e.movementX||0,e.movementY||0)>45) setMode('glitch',500);
+});
+addEventListener('pointerdown',e=>{
+  const p=point(e), now=performance.now();
+  follow(p); down=now;
+  const dist=Math.hypot(p.x-(W/2+look.x*W*.16), p.y-(H/2+look.y*W*.08));
+  if(now-lastTap<300) setMode('slit',2200);          // двойное касание
+  else if(dist<W*.13) setMode('shrink',1100);        // касание зрачка
+  else{
+    const list=['squint','wide','crazy','blink'];
+    const m=list[Math.random()*list.length|0];
+    if(m==='blink') blinkT=now; else setMode(m,1400);
+  }
+  lastTap=now;
+});
+addEventListener('pointerup',()=>down=0);
+addEventListener('pointercancel',()=>down=0);
+
+let open=1, pupil=1, slit=1, last=0, smile=0;
+let mem={name:'',eye:'',leaves:0,pokes:0,visits:0,grudge:0};   // grudge — обида 0..100
+try{Object.assign(mem,JSON.parse(localStorage.getItem('eyeMem'))||{})}catch(e){}
+function lerp(a,b,k){return a+(b-a)*k}
+
+function draw(t){
+  requestAnimationFrame(draw);
+  if(t-last<41) return; last=t;
+  if(t>modeEnd) mode='';
+  const hold=down && t-down>600;
+
+  if(t-lastMove>3000){aim.x=Math.sin(t/1300)*.5; aim.y=Math.sin(t/2100)*.3}
+  let ax=aim.x, ay=aim.y;
+  const L=lostTime(t);                                  // сколько секунд нет лица
+  if(L) R=L;
+  else if(R) R=Math.max(0, Math.min(R,T3)-(t-prevT)/1000*(T3-T1)/2);   // успокаивается ~2 с
+  prevT=t;
+  if(L){
+    if(L<T1){ax=Math.sin(t/450)*.9; ay=Math.sin(t/800)*.4}       // осматривается
+    else{                                                        // суматошно ищет
+      const k=Math.floor(t/170);
+      ax=Math.sin(k*12.9)*.95; ay=Math.sin(k*7.7)*.7;
+    }
+  }
+  if(mode==='crazy'){ax=Math.cos(t/90); ay=Math.sin(t/90)}
+  if(mode==='squint'){ax=Math.sin(t/260); ay=0}
+  look.x=lerp(look.x,ax,.25); look.y=lerp(look.y,ay,.25);
+
+  if(t>nextBlink && !game){blinkT=t; nextBlink=t+(Math.random()<.18 ? 320 : 2500+Math.random()*4000)}
+  let o=1, sl=1, ps=t-seen<1000 ? 1+near*.5 : 1;   // чем ближе лицо, тем шире зрачок
+  if(mode==='squint') o=.38;
+  if(mode==='wide'){o=1.3; ps=.6}
+  if(mode==='shrink') ps=.4;
+  if(mode==='slit'){sl=.25; ps=1.35}
+  if(hold) ps=1.9;
+  const face=!game && t<moodEnd && !mode && !hold ? mood : '';   // касания важнее мимики
+  if(face==='closed') o=.04;
+  if(face==='whisper'){o=.42; ps=1.5}
+  lean=lerp(lean, face==='whisper'?1:0, .12);      // придвигается
+  if(face==='shock'){o=1.35; ps=.4}
+  if(face==='happy'){o=1; ps=1.7}
+  if(face==='angry'){o=.5; sl=.2; ps=1.2}
+  if(face==='surprise'){o=1.3; ps=1.5}
+  if(face==='wink') o=.04;
+  if(face==='laugh'){o=.9; ps=1.5; look.x+=Math.sin(t/40)*.18; look.y+=Math.cos(t/55)*.18}
+  if(face==='love'){o=1.1; ps=1.8}
+  if(face==='smirk'){o=.6; sl=.55}
+  if(face==='disgust'){o=.35; ps=.55}
+  if(face==='sad'){o=.7; ps=1.35; look.y=lerp(look.y,.9,.2)}
+  if(face==='side'){o=.5; ps=.8}
+  if(face==='tilt'){ps=.7; sl=.4}
+  if(mem.grudge>50 && !face && !mode && !hold && !R){o=.65; sl=.55}   // обижен: смотрит косо
+  if(game){o=1.15; sl=1; ps=1+Math.min(.8,(t-game.start)/25000)}   // зрачок растет
+  snd(t,face,mode);
+  open=lerp(open,o,.25); pupil=lerp(pupil,ps,.3); slit=lerp(slit,sl,.3);
+  const bl=(t-blinkT)/220;
+  const lid=open*(bl>=0&&bl<1 ? Math.abs(bl*2-1) : 1);
+
+  g.drawImage(bg,0,0,W,H);
+
+  const joy=face==='happy'||face==='laugh';
+  smile=lerp(smile, joy?1:0, .15);
+  const bob=(t<flinch ? Math.sin(t/25)*W*.05*(flinch-t)/600 : 0) + Math.sin(t/900)*W*.008 - (joy ? Math.abs(Math.sin(t/160))*W*.045*smile : 0);  // дыхание и подпрыгивание
+  const cx=W/2, cy=H/2+bob, rx=W*.47, ry=W*.28*lid;
+  const ix=cx+look.x*W*.16+Math.sin((t/430|0)*7.3)*W*.004, iy=cy-smile*W*.13+look.y*W*.08*(1-smile)+Math.sin((t/430|0)*3.1)*W*.003;
+  const ir=W*.17, pr=W*.065*pupil*(1+.06*Math.sin(t/620)+.03*Math.sin(t/233));
+  const pulse=.5+.5*Math.sin(t/260);
+
+  for(const c of cells){
+    if(Math.random()<.02) c.c=pick();
+    let x=c.x;
+    if(R>T2){                                              // разрывы картинки
+      const row=Math.sin((c.y/(S*3)|0)*91.7+(t/90|0)*13.3), g2=Math.min(1,(R-T2)/(T3-T2));
+      if(row>1-.5*g2) x+=row*Math.sin(t/70)*W*.3*g2;
+    }
+    if(mode==='glitch' && Math.sin(c.y/9+t/30)>.6) x+=Math.sin(t/20)*S*3;
+    const f=.5+.5*Math.sin(t/180+c.p);
+    const nx=(c.x-cx)/rx;
+    const edge=Math.abs(nx)<1 ? ry*(1-nx*nx) : -1;
+    const bot=edge*(1-1.5*smile), half=edge<0 ? -1 : (edge+bot)/2;   // улыбка выгибает нижнее веко
+    const dy=Math.abs(c.y-cy-(bot-edge)/2);
+    let col;
+    if(half>=0 && dy<=half){
+      const dp=Math.hypot((c.x-ix)/slit, c.y-iy);
+      const di=Math.hypot(c.x-ix, c.y-iy);
+      const h1=Math.hypot(c.x-ix+ir*.38, c.y-iy+ir*.38);
+      const h2=Math.hypot(c.x-ix-ir*.34, c.y-iy-ir*.3);
+      if(h1<ir*.2 || h2<ir*.09){put(c.c,x,c.y,255,217,217); continue} // блики
+      if(face==='love'){                                    // зрачок-сердце
+        const hx=(c.x-ix)/(pr*1.1), hy=(iy-c.y)/(pr*1.1);
+        const heart=k=>Math.pow(hx*hx/k/k+hy*hy/k/k-1,3)<hx*hx*hy*hy*hy/Math.pow(k,5);
+        if(heart(1)) continue;
+        if(heart(1.3)){put(c.c,x,c.y,255,120,150); continue}
+      }
+      else if(dp<pr) continue;                                   // зрачок: чёрная пустота
+      const an=Math.atan2(c.y-iy,c.x-ix);
+      if(face!=='love' && dp<pr+S*1.3) col=[255,90+80*pulse|0,60];    // свечение у зрачка
+      else if(di<ir){
+        const fib=.5+.5*Math.sin(an*28+t/900+Math.sin(di/S+t/300)*2);
+        const ring=di>ir-S*1.6 ? .35 : 1;                    // тёмный ободок
+        col=[(110+145*fib*(.7+.3*f))*ring|0,35*fib*ring|0,25*pulse*fib|0];
+      } else {
+        const vein=Math.sin(an*11+Math.sin(di/(S*2.5))*3)>.93 && di>ir*1.25;
+        const shade=1-.6*Math.min(1,Math.abs(nx));
+        col=vein ? [150+80*pulse|0,0,0]              // прожилки
+                 : [(40+90*f)*shade+15|0,8*f|0,8*f|0];
+      }
+      if(half-dy<S) col=[255,40*pulse|0,30];        // веки
+    } else if(half>=0 && dy-half<S*1.5){
+      col=[170+80*pulse|0,0,0];
+    } else {
+      col=null;
+    }
+    if(col) put(c.c,x,c.y,col[0],col[1],col[2]);
+  }
+  // ресницы
+  for(let i=-9;i<=9;i++){
+    const n=i/10, bx=cx+n*rx, e=ry*(1-n*n);
+    for(let k=2;k<9;k++){
+      const q=k/8, x=bx+n*q*q*W*.09;
+      const al=1-q*.7;
+      put(CH[(i+9+k)%CH.length], x, cy-e-q*W*.1*(1-Math.abs(n)*.4), 255*al);
+      if(k<5) put(CH[(i+k+14)%CH.length], x, cy+e*(1-1.5*smile)+q*W*.07, 255*al);
+    }
+  }
+  // искры радости
+  if(smile>.3 || face==='love') for(let i=0;i<16;i++){
+    const q=(t/1100+i*.137)%1, an=i*2.4;
+    put(i%2?'*':'+', cx+Math.cos(an)*W*(.22+.27*q), cy+Math.sin(an)*W*(.2+.3*q)-q*W*.1, 255*(1-q), 200*(1-q), 90*(1-q));
+  }
+  // складка века
+  for(let n=-.85;n<=.85;n+=.045){
+    put(pick(), cx+n*rx, cy-ry*(1-n*n)-W*.15, 190*(.8-Math.abs(n)*.6));
+  }
+  if(face==='sad') for(let i=0;i<14;i++){               // слёзы из символов
+    const q=(t/1400+i/14)%1, side=i%2 ? -1 : 1;
+    put(CH[(i*5)%CH.length], cx+side*W*.2+Math.sin(i)*S, cy+ry*.8+q*H*.25, 255*(1-q));
+  }
+  const names={whisper:'ЧТО ТЫ ШЕПЧЕШЬ?',shock:'НЕ КРИЧИ',happy:'ЧЕМУ УЛЫБАЕШЬСЯ?',angry:'НЕ ЗЛИ МЕНЯ',surprise:'УДИВЛЁН?',
+    wink:'МНЕ ПОДМИГИВАЕШЬ?',laugh:'ЧТО СМЕШНОГО?',love:'♥ ВЗАИМНО ♥',smirk:'ЧТО ЗАДУМАЛ?',
+    disgust:'ЧТО ЗА ГРИМАСА?',sad:'НЕ ГРУСТИ...',side:'КУДА СМОТРИШЬ?',tilt:'ЧТО РАЗГЛЯДЫВАЕШЬ?'};
+  if(names[face]){
+    g.font='bold '+(W*.065)+'px monospace'; g.textAlign='center';
+    g.fillStyle=pulse>.3 ? '#ff2020' : '#800000';
+    g.fillText(names[face], W/2, H*.25);
+  }
+  annoy(game ? 0 : R,t);
+  playDraw(t);
+  earDraw();
+  dizzyDraw(t);
+}
+requestAnimationFrame(draw);
+
+// ===== камера: контакт с лицом =====
+const btn=document.getElementById('cam'), video=document.createElement('video');
+video.muted=true; video.playsInline=true;
+let seen=-9999, near=0, detector=null, prev=null;
+btn.addEventListener('pointerdown',e=>e.stopPropagation());
+btn.onclick=async()=>{
+  initSound();
+  btn.disabled=true;                       // второе нажатие не запустит камеру еще раз
+  btn.textContent='ЗАГРУЗКА...';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320,height:240},audio:false});
+    video.srcObject=stream; await video.play();
+  }catch(e){
+    btn.textContent='КАМЕРА НЕДОСТУПНА: '+(e.name||'ошибка'); btn.disabled=false; return;
+  }
+  try{                                    // распознавание лица (нужен интернет)
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const v=await import(base+'/vision_bundle.mjs');
+    const files=await v.FilesetResolver.forVisionTasks(base+'/wasm');
+    const make=delegate=>v.FaceLandmarker.createFromOptions(files,{
+      baseOptions:{delegate,modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'},
+      runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
+    try{detector=await make('GPU')}catch(e){detector=await make('CPU')}
+    btn.remove();
+    camAt=performance.now();
+    initSound();
+  }catch(e){
+    btn.textContent='БЕЗ ИНТЕРНЕТА: СЛЕЖУ ЗА ДВИЖЕНИЕМ';
+    setTimeout(()=>btn.remove(),3000);
+  }
+  document.getElementById('camoff').style.display='block';
+  (function loop(){                       // пауза растёт, если телефон не успевает
+    const a=performance.now(); try{track()}catch(e){}
+    setTimeout(loop, game ? 70 : Math.min(500,Math.max(220,(performance.now()-a)*4)));   // в игре смотрит чаще, чтобы поймать моргание
+  })();
+};
+// ===== мимика =====
+let mood='', moodEnd=0;
+function mimic(list,pts){
+  const v={}; for(const c of list) v[c.categoryName]=c.score;
+  if(game && performance.now()>game.start && v.eyeBlinkLeft>.45 && v.eyeBlinkRight>.45) endGame('blink');
+  const two=n=>((v[n+'Left']||0)+(v[n+'Right']||0))/2;
+  const x=n=>v[n]||0;
+  const bl=x('eyeBlinkLeft'), br=x('eyeBlinkRight');
+  let tilt=0;
+  if(pts) tilt=Math.abs(Math.atan2((pts[263].y-pts[33].y)*video.videoHeight,(pts[263].x-pts[33].x)*video.videoWidth));
+  let m='';                                   // пороги: меньше число = чувствительнее
+  if(bl>.5 && br>.5) m='closed';
+  else if(Math.max(bl,br)>.55 && Math.abs(bl-br)>.3) m='wink';
+  else if(two('mouthSmile')>.5 && x('jawOpen')>.3) m='laugh';
+  else if(x('jawOpen')>.45) m='shock';
+  else if(x('mouthPucker')>.85) m='love';
+  else if(Math.abs(x('mouthSmileLeft')-x('mouthSmileRight'))>.3) m='smirk';
+  else if(two('mouthSmile')>.45) m='happy';
+  else if(two('noseSneer')>.35) m='disgust';
+  else if(two('browDown')>.4) m='angry';
+  else if(two('mouthFrown')>.2) m='sad';
+  else if(x('browInnerUp')>.5) m='surprise';
+  else if(Math.max(x('eyeLookOutLeft')+x('eyeLookInRight'), x('eyeLookInLeft')+x('eyeLookOutRight'))>1.3) m='side';
+  else if(tilt>.3) m='tilt';
+  if(m && performance.now()>soundHold){mood=m; moodEnd=performance.now()+700}   // реакция на звук важнее
+}
+// x, y — положение в кадре от 0 до 1
+function gaze(x,y,size){
+  const now=performance.now();
+  if(detector && now-seen>2000) setMode('wide',600);     // заметил лицо
+  seen=now; near=Math.min(1,size*2);
+  if(down) return;                                       // палец важнее
+  aim.x=Math.max(-1,Math.min(1,(.5-x)*2.5));             // зеркально
+  aim.y=Math.max(-1,Math.min(1,(y-.5)*2.5));
+  lastMove=now;
+}
+const small=document.createElement('canvas'); small.width=32; small.height=24;
+const sg=small.getContext('2d',{willReadFrequently:true});
+function track(){
+  if(video.readyState<2 || document.hidden) return;
+  if(detector){
+    const res=detector.detectForVideo(video,performance.now()), pts=res.faceLandmarks[0];
+    if(pts){
+      let x0=1,x1=0,y0=1,y1=0;
+      for(const p of pts){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)}
+      gaze((x0+x1)/2,(y0+y1)/2,x1-x0);
+      if(res.faceBlendshapes[0]) mimic(res.faceBlendshapes[0].categories,pts);
+    }
+    return;
+  }
+  sg.drawImage(video,0,0,32,24);
+  const d=sg.getImageData(0,0,32,24).data;
+  let sx=0,sy=0,n=0;
+  if(prev) for(let i=0;i<768;i++) if(Math.abs(d[i*4+1]-prev[i*4+1])>28){sx+=i%32;sy+=i/32|0;n++}
+  prev=d;
+  if(n>8) gaze(sx/n/31,sy/n/23,0);
+}
+
+// ===== раздражение: лицо пропало =====
+const T1=3, T2=6, T3=10;          // секунды: суматоха, рост и глюки, надпись
+let camAt=0, R=0, prevT=0;
+const shout=document.getElementById('shout');
+function lostTime(t){
+  if(!camAt || !detector || document.hidden) return 0;
+  const L=(t-Math.max(seen,camAt))/1000;
+  return L>.7 ? L : 0;
+}
+document.addEventListener('visibilitychange',()=>{
+  if(camAt) camAt=performance.now();
+  if(ac) document.hidden ? ac.suspend() : ac.resume();
+});
+function rnd(n){return Math.random()*n}
+function annoy(L,t){
+  if(L<T3){hush(); shout.style.opacity=0}
+  if(L<T1){cv.style.transform=lean>.02 ? `scale(${1+lean*.15})` : ''; return}
+  const grow=Math.min(1,Math.max(0,(L-T2)/(T3-T2)));     // 0..1
+  const shake=L<T2 ? W*.008 : W*(.012+.035*grow);
+  cv.style.transform=`translate(${rnd(shake*2)-shake}px,${rnd(shake*2)-shake}px) scale(${1+grow*.9})`;
+  if(L<T2) return;
+
+  for(let i=0;i<grow*22;i++){                            // матричный дождь
+    const col=(i*37%42)*S+S/2, head=(t*(.5+i%5*.18)+i*211)%(H*1.3);
+    for(let k=0;k<12;k++){
+      if(k===0) put(pick(),col,head,220,255,60);
+      else put(pick(),col,head-k*S,255-k*18,k<3?90:0);
+    }
+  }
+  for(let i=0;i<grow*14;i++){                            // артефакты
+    g.fillStyle=['#f00','#000','#600','#cf0'][i%4];
+    g.fillRect(rnd(W),rnd(H),rnd(W*.3),rnd(S*1.5));
+  }
+  if(L<T3) return;
+
+  shout.style.opacity=1;                            // огромная надпись
+  shout.style.transform=`translate(${rnd(8)-4}px,${rnd(8)-4}px)`;
+  cry();
+}
+
+// ===== стон-писк, пауза 0,3 с =====
+const CRY=1.5, GAP=.3;
+let ac=null, voice=null, nextCry=0;
+function initSound(){
+  const A=window.AudioContext||window.webkitAudioContext; if(!A) return;
+  if(!ac) ac=new A();
+  ac.resume();
+}
+function cry(){
+  if(!ac || ac.state!=='running' || ac.currentTime<nextCry) return;
+  const t0=ac.currentTime, o=ac.createOscillator(), o2=ac.createOscillator(), vib=ac.createOscillator(),
+        vg=ac.createGain(), f=ac.createBiquadFilter(), a=ac.createGain();
+  const p=.92+Math.random()*.16;                          // каждый раз чуть разный
+  o.type='sawtooth'; o2.type='triangle';
+  for(const [osc,m] of [[o,1],[o2,.5]]){
+    osc.frequency.setValueAtTime(230*p*m,t0);
+    osc.frequency.linearRampToValueAtTime(320*p*m,t0+.45);   // жалобный подъём
+    osc.frequency.linearRampToValueAtTime(285*p*m,t0+.8);
+    osc.frequency.linearRampToValueAtTime(165*p*m,t0+CRY);   // и спад
+    vg.connect(osc.frequency); osc.connect(f);
+  }
+  vib.frequency.value=5.5; vg.gain.value=9; vib.connect(vg);  // дрожь в голосе
+  f.type='lowpass'; f.Q.value=7;                              // звук «ыыа-у»
+  f.frequency.setValueAtTime(400,t0);
+  f.frequency.linearRampToValueAtTime(950,t0+.5);
+  f.frequency.linearRampToValueAtTime(350,t0+CRY);
+  a.gain.setValueAtTime(0,t0);
+  a.gain.linearRampToValueAtTime(.28,t0+.3);                  // громкость
+  a.gain.linearRampToValueAtTime(.2,t0+.9);
+  a.gain.linearRampToValueAtTime(0,t0+CRY);
+  f.connect(a); a.connect(ac.destination);
+  for(const n of [o,o2,vib]){n.start(t0); n.stop(t0+CRY)}
+  voice=a; nextCry=t0+CRY+GAP;
+  deaf((CRY+GAP)*1000+200);
+}
+function hush(){                                          // лицо вернулось — стон затихает
+  if(!voice) return;
+  const g0=voice.gain, n=ac.currentTime;
+  g0.cancelScheduledValues(n); g0.setValueAtTime(g0.value,n); g0.linearRampToValueAtTime(0,n+.6);
+  voice=null; nextCry=0;
+}
+// тон: частота от f1 к f2, длина, громкость, форма волны, задержка
+function tone(f1,f2,dur,vol,type='sine',wait=0){
+  if(!out){out=ac.createGain(); out.gain.value=.45; out.connect(ac.destination)}   // громкость сигналов
+  const t0=ac.currentTime+wait, o=ac.createOscillator(), a=ac.createGain();
+  o.type=type==='triangle'?type:'sine';
+  o.frequency.setValueAtTime(f1,t0); o.frequency.exponentialRampToValueAtTime(f2,t0+dur);
+  a.gain.setValueAtTime(.001,t0);
+  a.gain.exponentialRampToValueAtTime(vol,t0+.02);
+  a.gain.exponentialRampToValueAtTime(.001,t0+dur);
+  o.connect(a); a.connect(out); o.start(t0); o.stop(t0+dur+.05); notes++;
+  deaf((wait+dur)*1000+250);
+}
+const SOUNDS={
+  happy:   ()=>{tone(520,520,.15,.2); tone(780,780,.25,.2,'sine',.13)},
+  laugh:   ()=>{for(let i=0;i<5;i++) tone(500-i*30,300,.09,.2,'square',i*.11)},
+  angry:   ()=>{tone(180,60,.9,.35,'sawtooth'); tone(190,65,.9,.3,'square')},
+  shock:   ()=>tone(300,1600,.45,.25,'sawtooth'),
+  surprise:()=>tone(300,900,.25,.25,'triangle'),
+  wink:    ()=>tone(900,1500,.12,.25),
+  love:    ()=>[523,659,784,1047].forEach((f,i)=>tone(f,f,.35,.18,'sine',i*.12)),
+  smirk:   ()=>{tone(400,330,.18,.15,'square'); tone(330,420,.25,.15,'square',.2)},
+  disgust: ()=>tone(220,90,.5,.25,'square'),
+  sad:     ()=>{tone(440,415,.5,.22,'triangle'); tone(330,260,.9,.22,'triangle',.45)},
+  side:    ()=>{tone(700,700,.07,.2,'triangle'); tone(700,700,.07,.2,'triangle',.15)},
+  tilt:    ()=>tone(250,600,.6,.2,'triangle'),
+  shrink:  ()=>tone(2400,200,.3,.2,'sawtooth'),
+  slit:    ()=>tone(90,45,1.2,.4,'sawtooth'),
+  crazy:   ()=>{for(let i=0;i<10;i++) tone(200+Math.random()*1400,150,.08,.15,'square',i*.09)},
+  wide:    ()=>tone(400,800,.2,.15),
+  glitch:  ()=>{for(let i=0;i<6;i++) tone(Math.random()*3000+100,80,.04,.2,'square',i*.05)},
+};
+let out=null, nextBeat=0, lastKey='', notes=0, faceSoundAt={};
+function snd(t,face,touch){
+  if(!ac || ac.state!=='running' || lostTime(t)>T3) return;   // во время стона тихо
+  const key=touch||face;
+  if(key!==lastKey){
+    lastKey=key;
+    if(SOUNDS[key] && t-(faceSoundAt[key]||-9999)>1500){SOUNDS[key](); faceSoundAt[key]=t}
+  }
+  if(t>nextBeat && !earStream && !scare){                                   // сердцебиение
+    const fast=['angry','shock'].includes(face) || touch==='crazy';
+    const gap=fast ? 420 : 1100-(t-seen<1000 ? near*450 : 0);   // ближе лицо = чаще
+    tone(170,55,.14,.6,'triangle'); tone(140,50,.12,.4,'triangle',.18);
+    nextBeat=t+gap;
+  }
+}
+addEventListener('click',initSound,true);
+// ===== интеллект: характер, память, разговор =====
+function save(){try{localStorage.setItem('eyeMem',JSON.stringify(mem))}catch(e){}}
+function hurt(n){mem.grudge=Math.max(0,Math.min(100,mem.grudge+n)); save()}
+function one(a){return a[Math.random()*a.length|0]}
+function you(){return mem.name ? ', '+mem.name : ''}
+
+const bubble=document.getElementById('say');
+let typing=0;
+function say(text){
+  speak(text);
+  clearInterval(typing); let i=0;
+  bubble.style.opacity=1;
+  typing=setInterval(()=>{
+    i++;
+    bubble.textContent=text.slice(0,i)+(i<text.length ? pick()+pick() : '');   // проявляется из символов
+    if(i>=text.length){clearInterval(typing); typing=setTimeout(()=>bubble.style.opacity=0,3500)}
+  },40);
+}
+
+// ----- разбор слов -----
+// "приииивет!!!" -> "привет"
+function norm(s){
+  return s.toLowerCase().replace(/ё/g,'е').replace(/[^а-яa-z0-9 -]+/g,' ')
+    .replace(/(.)\1+/g,'$1').replace(/\s+/g,' ').trim();
+}
+// сколько букв отличается (замена, пропуск, лишняя, перестановка)
+function diff(a,b){
+  const d=[];
+  for(let i=0;i<=a.length;i++){d[i]=[i]}
+  for(let j=1;j<=b.length;j++) d[0][j]=j;
+  for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++){
+    d[i][j]=Math.min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+    if(i>1 && j>1 && a[i-1]===b[j-2] && a[i-2]===b[j-1]) d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  }
+  return d[a.length][b.length];
+}
+// обычные слова, которые нельзя путать с командами
+const PLAIN=['просто','простой','делал','делать','привел','скучно','страна','странно','страница','молоко','крутить','холодно','страшно','куда'];
+// "слово*" — любое окончание
+function same(word,key){
+  const stem=key.endsWith('*'); if(stem) key=key.slice(0,-1);
+  if(stem ? word.startsWith(key) : word===key) return true;
+  if(key.length<5 || PLAIN.includes(word) || word.slice(0,2)!==key.slice(0,2)) return false;
+  const n=key.length, max=n>=8 ? 2 : 1;
+  const parts=stem ? [n-1,n,n+1].map(l=>word.slice(0,l)) : [word];
+  return parts.some(w=>diff(w,key)<=max);
+}
+// ищет фразу в словах; между словами фразы может быть пара лишних
+function find(words,phrase){
+  const keys=phrase.split(' ').map(k=>k.replace(/(.)\1+/g,'$1').replace(/ё/g,'е'));
+  for(let s=0;s<words.length;s++){
+    if(!same(words[s],keys[0])) continue;
+    let i=s, ok=true;
+    for(let k=1;k<keys.length && ok;k++){
+      if(i+1<words.length && same(words[i+1],keys[k])) i+=1;
+      else if(i+2<words.length && same(words[i+2],keys[k])) i+=2;
+      else if(i+3<words.length && same(words[i+3],keys[k])) i+=3;
+      else ok=false;
+    }
+    if(ok) return s;
+  }
+  return -1;
+}
+
+// ----- что он понимает: [фразы через |, ответ, тип] -----
+const seenNow=()=>performance.now()-seen<1500;
+const RULES=[
+  ['как меня зовут|мое имя|кто я|ты меня помнишь|помнишь меня|знаешь меня', ()=>mem.name ? 'Ты '+mem.name+'. Я все помню.' : 'Ты не сказал. Скажи: меня зовут...'],
+  ['как тебя зовут|твое имя|кто ты|что ты такое', ()=>mem.eye ? 'Я '+mem.eye+'.' : 'Имени нет. Скажи: тебя зовут...'],
+  ['извини*|прости|простите|сорян|сори|я не хотел|виноват*|не обижайся|давай мириться', ()=>{hurt(-40); return mem.grudge>30 ? 'Мало. Извинись еще.' : 'Ладно. Прощаю'+you()+'.'}],
+  ['красив*|люблю|молодец|крутой|классн*|милый|милаш*|умный|умница|лучший|прикольн*|нравишься|обожаю|супер|топ', ()=>{hurt(-20); setMode('wide',1500); return one(['Я знаю.','Продолжай...','Подлизываешься?','Еще раз. Мне понравилось.'])}, 'good'],
+  ['дурак|дура|дурачок|тупой|тупица|урод*|страшный|страшила|бесишь|заткнись|замолчи|отстань|идиот*|придурок|лох|чмо|ненавижу|отвратительн*|мерзк*|глупый|надоел*', ()=>{hurt(30); setMode('slit',2500); return one(['Я это запомню.','Повтори. Я жду.','Сам такой'+you()+'.','Смелый. Пока что.'])}, 'bad'],
+  ['привет*|здравствуй*|салам|саламатсызбы|хай|хелло|hello|доброе утро|добрый день|добрый вечер|здорово|ку', ()=>{mem.visits++; save(); return mem.grudge>50 ? 'А, это ты. Явился.' : one(['Привет','Я тебя вижу','Ждал тебя'])+you()+'.'}],
+  ['как дела|как ты|как жизнь|как сам|как настроение|кандайсын', ()=>mem.grudge>50 ? 'Плохо. Из-за тебя.' : one(['Смотрю. Моргаю. Жду.','Лучше, когда ты тут.'])],
+  ['что делаешь|чем занят|чем занимаешься', ()=>one(['Смотрю на тебя.','Жду, когда ты отвернешься.','Считаю твои моргания.'])],
+  ['сколько раз|ты уходил|я уходил|сколько тыкал', ()=>'Уходил: '+mem.leaves+'. Тыкал меня: '+mem.pokes+'.'],
+  ['что ты видишь|видишь меня|ты видишь|ты меня видишь|посмотри на меня', ()=>seenNow() ? 'Вижу тебя. Очень хорошо вижу.' : 'Никого. Включи камеру или покажись.'],
+  ['покажись|покажи*', ()=>{setMode('wide',1500); return 'Я весь перед тобой.'}],
+  ['который час|сколько времени|сколько время', ()=>{const d=new Date(); return 'Сейчас '+d.getHours()+':'+String(d.getMinutes()).padStart(2,'0')+'. Не отвлекайся.'}],
+  ['какой сегодня день|какое число|какая дата', ()=>'Сегодня '+new Date().toLocaleDateString('ru-RU',{day:'numeric',month:'long',weekday:'long'})+'.'],
+  ['кто тебя создал|кто тебя сделал|кто тебя придумал|кто твой хозяин|кто твой создатель', ()=>'Меня придумал Зен.'],
+  ['пока|до свидания|прощай|я пошел|я ухожу|мне пора|до встречи|увидимся', ()=>{hurt(10); return one(['Уже? Ну иди...','Я буду ждать. Долго.'])}],
+  ['спокойной ночи|я спать|пойду спать', ()=>{blinkT=performance.now(); return 'Спи. Я не буду.'}],
+  ['спасибо|благодарю|рахмат', ()=>{hurt(-10); return one(['Пожалуйста'+you()+'.','Запомни это.'])}],
+  ['моргни|поморгай', ()=>{blinkT=performance.now(); return 'Вот. Доволен?'}],
+  ['закрой глаз*|спи|усни', ()=>{mood='closed'; moodEnd=performance.now()+3000; return 'Только на секунду.'}],
+  ['открой глаз*|проснись', ()=>{moodEnd=0; setMode('wide',1500); return 'Я и не спал.'}],
+  ['разозлись|злись|будь злым', ()=>{setMode('slit',3000); return 'Ты сам попросил.'}],
+  ['улыбнись|порадуйся|развеселись', ()=>{mood='happy'; moodEnd=performance.now()+3000; return 'Так лучше?'}],
+  ['заплачь|поплачь|грусти', ()=>{mood='sad'; moodEnd=performance.now()+4000; return 'Это из-за тебя...'}],
+  ['покрути*|танцуй|потанцуй', ()=>{setMode('crazy',2500); return 'Голова кружится...'}],
+  ['мне грустно|мне плохо|я устал*|я расстроен*', ()=>{hurt(-10); mood='sad'; moodEnd=performance.now()+2500; return 'Я рядом'+you()+'. Расскажи кому-нибудь из своих.'}],
+  ['мне скучно|скучно|поговори со мной', ()=>one(['Скажи: гляделки.','Улыбнись. Посмотрим, что будет.'])],
+  ['скучал*|ты скучал', ()=>'Считал секунды'+you()+'.'],
+  ['ты живой|ты настоящий|ты робот', ()=>'А ты проверь. Отвернись.'],
+  ['я тебя боюсь|мне страшно|ты пугаешь', ()=>{setMode('slit',2000); return 'Правильно.'}],
+  ['уходи|не смотри|перестань смотреть|отвернись', ()=>{hurt(10); return 'Нет.'}],
+  ['что ты умеешь|помощь|что говорить|команды', ()=>'Скажи: моргни, улыбнись, танцуй, который час, меня зовут...'],
+  ['не уходи|останься|побудь со мной', ()=>{hurt(-15); setMode('wide',1500); return 'Остаюсь. Ты тоже.'}],
+  ['гляделки|давай поиграем|поиграем|давай играть', ()=>startGame()],
+  ['забудь все|сотри память', ()=>{mem={name:'',eye:'',leaves:0,pokes:0,visits:0,grudge:0}; save(); return 'Кто ты?'}],
+];
+
+// выбирает самое длинное совпадение; null — не понял
+function understand(text){
+  const q=norm(text), words=q.split(' ');
+  const raw=text.toLowerCase().replace(/ё/g,'е').replace(/[^а-яa-z0-9 -]+/g,' ');
+  const cap=w=>w[0].toUpperCase()+w.slice(1);
+  let m;
+  if(m=raw.match(/(?:меня зовут|мое имя) +([а-яa-z-]{2,})/)) return ()=>{mem.name=cap(m[1]); save(); return 'Запомнил, '+mem.name+'. Теперь не спрячешься.'};
+  if(m=raw.match(/(?:тебя зовут|твое имя|назову тебя) +([а-яa-z-]{2,})/)) return ()=>{mem.eye=cap(m[1]); save(); return mem.eye+'... Ладно, сойдет.'};
+  let best=null, score=0;
+  for(const [phrases,reply,kind] of RULES){
+    for(const p of phrases.split('|')){
+      let at=find(words,p), no=false;
+      // "некрасивый" слитно
+      if(at<0 && kind==='good'){at=words.findIndex(w=>w.startsWith('не') && w.length>5 && same(w.slice(2),p)); no=at>=0}
+      if(at<0) continue;
+      // точное совпадение и длинная фраза важнее
+      const s=p.replace('*','').length+(` ${q} `.includes(' '+p.replace('*','')) ? .5 : 0);
+      if(s<=score) continue;
+      if(kind && words.slice(Math.max(0,at-2),at).includes('не')) no=true;
+      score=s;
+      if(no && kind==='good') best=()=>{hurt(15); setMode('slit',2000); return 'Ах вот как'+you()+'.'};
+      else if(no && kind==='bad') best=()=>'То-то же.';
+      else best=reply;
+    }
+  }
+  return best;
+}
+// list — варианты от распознавания речи: берем первый понятный
+function answer(list){
+  for(const text of [].concat(list)){
+    const reply=understand(text);
+    if(reply) return reply();
+  }
+  return one(['Не понял. Повтори.','Интересно... нет.','Говори яснее'+you()+'.','Я подумаю. Или не буду.']);
+}
+
+// наблюдает: ушел, вернулся
+let gone=false, worst=0;
+setInterval(()=>{
+  if(R>T2 && !gone){gone=true; mem.leaves++; hurt(20)}
+  if(gone) worst=Math.max(worst,R);
+  if(gone && performance.now()-seen<500){
+    gone=false;
+    say(worst>T3 ? 'Бросил меня'+you()+'... Это уже '+mem.leaves+' раз.' : one(['Вернулся?','Куда ты смотрел?','Я заметил.']));
+    worst=0;
+  }
+},200);
+setInterval(()=>{if(mem.grudge>0) hurt(-1)},4000);          // обида медленно проходит
+
+// тычки
+let taps=[];
+addEventListener('pointerdown',()=>{
+  const n=performance.now(); mem.pokes++; save();
+  taps=taps.filter(x=>n-x<4000); taps.push(n);
+  if(taps.length>=6){taps=[]; hurt(25); setTimeout(()=>setMode('crazy',1800),0); say('ХВАТИТ ТЫКАТЬ!')}
+});
+
+// слух: нажал кнопку — сказал одну фразу
+const talk=document.getElementById('talk');
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let listening=false;
+talk.addEventListener('pointerdown',e=>e.stopPropagation());
+talk.onclick=()=>{
+  if(!SR){say('Этот браузер не слышит. Открой в Chrome.'); return}
+  if(listening) return;
+  const r=new SR(); r.lang='ru-RU'; r.interimResults=false; r.maxAlternatives=5;
+  let got=false, err='';
+  listening=true; talk.textContent='СЛУШАЮ...';
+  r.onresult=e=>{got=true; say(answer(Array.from(e.results[0],a=>a.transcript)))};
+  r.onerror=e=>err=e.error;
+  r.onend=()=>{
+    listening=false; talk.textContent='ГОВОРИТЬ';
+    if(earWanted) earOn();
+    if(got) return;
+    say(err==='not-allowed' ? 'Разреши мне микрофон.' : err==='network' ? 'Нет интернета, не слышу.' : 'Не расслышал.');
+  };
+  hushVoice(); earOff();
+  r.start();
+};
+
+// ===== гляделки: кто первый моргнет =====
+let game=null;
+const play=document.getElementById('play');
+play.addEventListener('pointerdown',e=>e.stopPropagation());
+play.onclick=()=>{initSound(); if(game) endGame('stop'); else say(startGame())};
+function startGame(){
+  if(!detector || !video.srcObject) return 'Сначала включи камеру. Я должен видеть твои глаза.';
+  const now=performance.now();
+  if(now-seen>1000) return 'Не вижу тебя. Сядь напротив.';
+  // глаз сдается в случайный момент от 20 до 45 секунд
+  game={start:now+3000, give:now+3000+20000+Math.random()*25000, tease:now+9000};
+  mode=''; play.textContent='СДАЮСЬ';
+  return 'Смотри на меня. Не моргай.';
+}
+function endGame(why){
+  if(!game) return;
+  const now=performance.now(), sec=Math.max(0,(now-game.start)/1000), early=now<game.start;
+  game=null; play.textContent='ГЛЯДЕЛКИ';
+  if(why==='stop' || early){say(why==='stop' ? 'Сдался? Так и знал.' : 'Куда ты? Еще не начали.'); return}
+  const record=sec>(mem.rec||0); if(record){mem.rec=Math.round(sec*10)/10; save()}
+  const tail=' '+sec.toFixed(1)+' с. '+(record ? 'Новый рекорд.' : 'Рекорд: '+mem.rec+' с.');
+  if(why==='win'){blinkT=now; hurt(15); say('Ладно... моргнул. Ты выиграл.'+tail)}
+  else{setMode('wide',1500); say((why==='blink' ? 'МОРГНУЛ!' : 'Отвернулся!')+tail)}
+}
+function playDraw(t){
+  if(!game) return;
+  if(!video.srcObject) return endGame('stop');
+  if(t-seen>1500) return endGame('away');
+  if(t>game.give) return endGame('win');
+  const left=(game.start-t)/1000;
+  g.font='bold '+(W*(left>0 ? .2 : .12))+'px monospace'; g.textAlign='center'; g.fillStyle='#ff2020';
+  g.fillText(left>0 ? Math.ceil(left) : ((t-game.start)/1000).toFixed(1), W/2, H*.2);
+  if(t>game.tease){                              // пытается сбить
+    game.tease=t+4000+Math.random()*3000;
+    say(one(['Глаза еще не щиплет?','Моргни. Никто не узнает.','У тебя что-то на лице.','Я могу так вечно.']));
+    if(Math.random()<.6) setMode('glitch',600);
+  }
+}
+
+// ===== голос =====
+let voiceOn=true, speakingUntil=0, quietUntil=0, soundHold=0, flinch=0, lean=0, growl=null;
+const tts=window.speechSynthesis, vox=document.getElementById('vox');
+function deaf(ms){quietUntil=Math.max(quietUntil,performance.now()+ms)}
+function stopGrowl(){if(growl){try{growl.stop()}catch(e){} growl=null}}
+function hushVoice(){if(tts) tts.cancel(); speakingUntil=0; stopGrowl()}
+function speak(text){
+  if(!voiceOn || !tts) return;
+  const clean=text.replace(/[♥<>*#]/g,'').replace(/\.\.\./g,', ').toLowerCase().trim();
+  if(!clean) return;
+  hushVoice();
+  const u=new SpeechSynthesisUtterance(clean);
+  u.lang='ru-RU'; u.pitch=.1; u.rate=.8; u.volume=1;          // низко и медленно
+  const ru=tts.getVoices().find(v=>v.lang.toLowerCase().startsWith('ru'));
+  if(ru) u.voice=ru;
+  speakingUntil=performance.now()+1500+clean.length*130;       // запас, если конец не придет
+  u.onstart=()=>{                                              // гул под голосом
+    if(!ac || ac.state!=='running') return;
+    stopGrowl();
+    const o=ac.createOscillator(), a=ac.createGain(), lfo=ac.createOscillator(), lg=ac.createGain();
+    o.type='sawtooth'; o.frequency.value=52; a.gain.value=.07;
+    lfo.frequency.value=23; lg.gain.value=.05; lfo.connect(lg); lg.connect(a.gain);
+    o.connect(a); a.connect(ac.destination); o.start(); lfo.start();
+    o.stop(ac.currentTime+8); lfo.stop(ac.currentTime+8); growl=o;
+  };
+  u.onend=u.onerror=()=>{speakingUntil=0; deaf(400); stopGrowl()};
+  tts.speak(u);
+}
+vox.addEventListener('pointerdown',e=>e.stopPropagation());
+vox.onclick=()=>{
+  initSound(); voiceOn=!voiceOn; vox.textContent='ГОЛОС: '+(voiceOn?'ВКЛ':'ВЫКЛ');
+  if(!tts) say('В этом браузере у меня нет голоса.');
+  else if(voiceOn) say('Теперь ты меня слышишь.');
+  else hushVoice();
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden) hushVoice()});
+
+// ===== слух: крик и шепот =====
+const LOUD=.22, SOFT=.012, SOFT_MAX=.06;     // пороги громкости: крик, тихо от и до
+let earStream=null, earWanted=false, earBusy=false, earTimer=0, level=0, floor=.005, softFrom=0, cool=0;
+const earBtn=document.getElementById('ear');
+async function earOn(){
+  if(earStream || earBusy) return;
+  earBusy=true;
+  try{
+    initSound();
+    const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}});
+    if(!earWanted || listening){st.getTracks().forEach(x=>x.stop()); return}
+    earStream=st;
+    const src=ac.createMediaStreamSource(st), an=ac.createAnalyser();
+    an.fftSize=1024; src.connect(an);
+    const buf=new Uint8Array(an.fftSize);
+    earTimer=setInterval(()=>{
+      an.getByteTimeDomainData(buf);
+      let sum=0; for(const b of buf) sum+=((b-128)/128)**2;
+      hear(Math.sqrt(sum/buf.length), performance.now());
+    },80);
+  }catch(e){earWanted=false; earBtn.textContent='СЛУХ: ВЫКЛ'; say('Разреши мне микрофон.')}
+  finally{earBusy=false}
+}
+function earOff(){
+  clearInterval(earTimer); level=0; softFrom=0;
+  if(earStream){earStream.getTracks().forEach(x=>x.stop()); earStream=null}
+}
+function hear(v,now){
+  level=v;
+  if(now<quietUntil || now<speakingUntil || document.hidden){softFrom=0; return}   // это он сам шумит
+  if(v<floor) floor=v; else floor+=(Math.min(v,.03)-floor)*.01;                     // фон комнаты
+  if(now<cool) return;
+  if(v>Math.max(LOUD,floor*6)){                          // крик: вздрагивает
+    cool=now+3000; softFrom=0;
+    mood='shock'; moodEnd=soundHold=now+1400; flinch=now+600; setMode('glitch',350); lastMove=now;
+    say(one(['Не кричи.','Ты меня напугал.','Тише'+you()+'.']));
+  } else if(v>Math.max(SOFT,floor*2.5) && v<SOFT_MAX){   // тихий звук дольше секунды
+    if(!softFrom) softFrom=now;
+    if(now-softFrom>1000){
+      cool=now+7000; softFrom=0;
+      mood='whisper'; moodEnd=soundHold=now+3000;
+      say(one(['Что ты шепчешь?','Ближе. Еще раз.','Это секрет?']));
+    }
+  } else if(softFrom && now-softFrom>1400) softFrom=0;
+}
+earBtn.addEventListener('pointerdown',e=>e.stopPropagation());
+earBtn.onclick=()=>{
+  initSound(); earWanted=!earWanted; earBtn.textContent='СЛУХ: '+(earWanted?'ВКЛ':'ВЫКЛ');
+  earWanted ? earOn() : earOff();
+};
+// полоска громкости: видно, что он слышит
+function earDraw(){
+  if(!earStream) return;
+  g.fillStyle='#600'; g.fillRect(0,H-4,W*Math.min(1,level*3),4);
+}
+
+// ===== секрет: долгая обида =====
+const NEED=80, WAIT=6000, DARK=2500, FLASH=1300;   // обида, сколько держится, темнота, показ
+const boo=document.getElementById('boo'), bg2=boo.getContext('2d');
+let scare=0, angrySince=0, scareCool=0;
+boo.addEventListener('pointerdown',e=>e.stopPropagation());
+setInterval(()=>{
+  const now=performance.now();
+  if(scare) return;
+  if(mem.grudge<NEED || game || listening || document.hidden || now<scareCool){angrySince=0; return}
+  if(!angrySince) angrySince=now;
+  if(now-angrySince>WAIT) startScare();
+},500);
+function startScare(){
+  scare=performance.now(); angrySince=0;
+  hushVoice(); hush(); deaf(DARK+FLASH+800);
+  clearInterval(typing); clearTimeout(typing); bubble.style.opacity=0;
+  boo.width=innerWidth; boo.height=innerHeight;
+  bg2.fillStyle='#000'; bg2.fillRect(0,0,boo.width,boo.height);
+  boo.style.display='block';                 // экран гаснет
+  let hit=false;
+  (function frame(){
+    const p=performance.now()-scare;
+    if(p>DARK+FLASH || document.hidden){endScare(); return}
+    if(p>DARK){                              // глаз во весь экран
+      if(!hit){hit=true; screech(); if(navigator.vibrate) navigator.vibrate([200,60,400])}
+      const q=(p-DARK)/FLASH, D=cv.width/W;
+      const sh=W*(1.5-.35*q), sw=sh*boo.width/boo.height;
+      const jx=(Math.random()-.5)*W*.04, jy=(Math.random()-.5)*W*.04;
+      bg2.fillStyle='#000'; bg2.fillRect(0,0,boo.width,boo.height);
+      bg2.filter='brightness(1.9)';
+      bg2.drawImage(cv, (W/2-sw/2+jx)*D, (H/2-sh/2+jy)*D, sw*D, sh*D, 0,0,boo.width,boo.height);
+      bg2.filter='none';
+    } else setMode('slit',FLASH+500);        // пока темно, зрачок сужается в щель
+    requestAnimationFrame(frame);
+  })();
+}
+function endScare(){
+  boo.style.display='none'; scare=0;
+  scareCool=performance.now()+120000;        // не чаще раза в 2 минуты
+  hurt(-35); say('Я не забыл'+you()+'.');
+}
+function screech(){
+  if(!ac || ac.state!=='running') return;
+  const t0=ac.currentTime, a=ac.createGain();
+  a.gain.setValueAtTime(.001,t0);
+  a.gain.exponentialRampToValueAtTime(.3,t0+.03);        // громкость
+  a.gain.exponentialRampToValueAtTime(.001,t0+1.1);
+  a.connect(ac.destination);
+  for(const f of [380,403,1210]){
+    const o=ac.createOscillator(); o.type='sawtooth';
+    o.frequency.setValueAtTime(f*1.8,t0); o.frequency.exponentialRampToValueAtTime(f*.5,t0+1.1);
+    o.connect(a); o.start(t0); o.stop(t0+1.15);
+  }
+}
+
+// ===== выключение и включение камеры =====
+const off=document.getElementById('camoff');
+off.addEventListener('pointerdown',e=>e.stopPropagation());
+off.onclick=async()=>{
+  if(video.srcObject){
+    video.srcObject.getTracks().forEach(x=>x.stop()); video.srcObject=null;   // камера реально выключена
+    camAt=0; seen=-9999; moodEnd=0; R=0; gone=false; worst=0; prev=null;
+    hush(); shout.style.opacity=0; cv.style.transform='';
+    off.textContent='ВКЛЮЧИТЬ КАМЕРУ';
+    return;
+  }
+  off.disabled=true;
+  try{
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:320,height:240},audio:false});
+    await video.play();
+    camAt=performance.now(); off.textContent='ВЫКЛЮЧИТЬ КАМЕРУ';
+  }catch(e){off.textContent='КАМЕРА НЕДОСТУПНА'}
+  off.disabled=false;
+};
+
+// ===== тряска телефона: кружится голова =====
+const SHAKE=12, DIZZY=20, MAD=75;     // сила рывка (меньше = чувствительнее), головокружение, злость
+let dizzy=0, grav=null, motionAt=0, drawAt=0, madDone=false, dizzySaid=false;
+addEventListener('devicemotion',e=>{
+  const a=e.accelerationIncludingGravity;
+  if(!a || a.x===null || document.hidden || scare || game) return;
+  const now=performance.now(), dt=Math.min(.1,(now-motionAt)/1000); motionAt=now;
+  if(!grav){grav={x:a.x,y:a.y,z:a.z}; return}
+  const force=Math.hypot(a.x-grav.x, a.y-grav.y, a.z-grav.z);
+  for(const k of ['x','y','z']) grav[k]+=(a[k]-grav[k])*.1;
+  if(force>SHAKE) dizzy=Math.min(100,dizzy+90*dt);
+});
+function dizzyDraw(t){
+  const dt=Math.min(.2,(t-drawAt)/1000); drawAt=t;
+  if(scare) return;
+  dizzy=Math.max(0,dizzy-20*dt);
+  if(dizzy<5){
+    if(dizzySaid){dizzySaid=madDone=false; say(one(['Фух... отпустило.','Больше так не делай.']))}
+    return;
+  }
+  if(!dizzySaid && dizzy>DIZZY){dizzySaid=true; say(one(['Эй, не тряси!','Все плывет...','Меня укачивает.']))}
+  if(!dizzySaid) return;
+  if(!madDone && dizzy>MAD){
+    madDone=true; hurt(30); say('ХВАТИТ МЕНЯ ТРЯСТИ!');
+    if(navigator.vibrate) navigator.vibrate(300);
+  }
+  setMode('crazy',200);
+  const k=Math.min(1,dizzy/60);
+  cv.style.transform=`rotate(${Math.sin(t/220)*9*k}deg) scale(${1+.04*k})`;    // качается
+  for(let i=0;i<10;i++){                                   // хоровод символов над глазом
+    const an=t/260+i*.628;
+    put(i%2?'*':'@', W/2+Math.cos(an)*W*.34, H*.31+Math.sin(an)*W*.07, 255, 200, 60);
+  }
+}
+</script>
+</body>
+</html>
